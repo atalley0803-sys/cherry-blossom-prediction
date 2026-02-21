@@ -1,0 +1,30 @@
+---
+title: "CherryBlossomPrediction"
+author: "Aleah Talley"
+date: "2026-02-21"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+# ***RELEVANT DATA SETS TO USE FOR PREDITCION MODEL CULTIVATION***
+
+# 1. USA
+washingtondc <- read.csv("washingtondc.csv")
+nyc <- read.csv("nyc.csv")
+
+# 2. JAPAN
+kyoto <- read.csv("kyoto.csv")
+
+# 3. SWITZERLAND
+liestal <- read.csv("liestal.csv")
+
+# 4. CANADA: 
+vancouver <- read.csv("vancouver.csv")
+
+```
+
+
