@@ -1,0 +1,414 @@
+---
+title: "Cherry Blossom Peak Bloom Prediction – 2026"
+author: "Aleah Talley"
+format: html
+execute:
+  warning: false
+  message: false
+---
+
+$Abstract:$
+This project predicts cherry blossom peak bloom dates for five locations: Washington, DC; New York City; Vancouver; Kyoto; and Liestal. As prior research has linked late-winter temperature patterns to flowering phenology, January–March daily temperature data were used to construct explanatory features for each site-year. These included mean maximum temperature, mean minimum temperature, mean average temperature, and the standard deviation of average temperature. These features were chosen to reflect accumulated warmth and short-term variability, which existing literature suggests are associated with bud development and bloom timing.
+
+As a baseline, simple regression models were fit using bloom day-of-year (DOY) as a function of calendar year for sites with sufficient historical records. This approach provides a straightforward estimate of long-term temporal trends and captures the broader shift toward earlier bloom dates observed in many regions. However, modeling bloom date solely as a function of year implicitly assumes that time itself is the driver and does not incorporate the specific temperature conditions of a given season.
+
+To incorporate environmental information more directly, a pooled random forest model was trained using the January–March temperature features along with location as a categorical predictor. The pooled structure allows the model to learn a shared relationship between winter temperature conditions and bloom timing while accounting for differences across sites. Random forests were selected because they can flexibly model nonlinear relationships without requiring strong parametric assumptions, which is useful given the complex and potentially nonlinear response of flowering timing to temperature.
+
+Model performance was evaluated using a time-based training and testing split. The random forest achieved a mean absolute error of approximately 4.6 days and a root mean squared error of approximately 5.8 days when evaluated on years that were not used for training (indicating that predictions were typically within about five days of observed bloom dates.) Variable importance results suggest that late-winter maximum temperature and temperature variability play a substantial role in predictive accuracy. Using January–March 2026 temperature data, the model predicts peak bloom dates of April 2 (Washington, DC), April 4 (Vancouver), April 6 (Kyoto), April 7 (Liestal), and April 18 (New York City). The temperature-based forecasts were generally consistent with regression-based trend projections, differing by only a few days in most cases, while diverging more substantially in Kyoto. This contrast reflects the difference between long-term time-trend extrapolation and forecasts that respond directly to observed seasonal temperature conditions.
+
+In this context, the random forest predictions were selected as the final forecasts because they incorporate both historical patterns and the specific winter temperatures observed in early 2026, providing a more seasonally responsive prediction framework.
+
+```{r setup, include=FALSE, echo = FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+# loading necessary packages:
+library(tidyverse)
+library(lubridate)
+library(ggplot2)
+```
+
+
+```{r}
+# ***RELEVANT DATA SETS TO USE FOR PREDITCION MODEL CULTIVATION***
+
+# 1. USA
+washingtondc <- read.csv("washingtondc.csv")
+nyc <- read.csv("nyc.csv")
+
+# 2. JAPAN
+kyoto <- read.csv("kyoto.csv")
+
+# 3. SWITZERLAND
+liestal <- read.csv("liestal.csv")
+
+# 4. CANADA: 
+vancouver <- read.csv("vancouver.csv")
+```
+
+
+```{r}
+# Starting w/ an Exploration of Regression
+check_trend <- function(df, site_name = "site", target_year = 2026) {
+  df <- df %>% mutate(year_c = year - mean(year))
+
+  m1 <- lm(bloom_doy ~ year_c, data = df) 
+  m2 <- lm(bloom_doy ~ year_c + I(year_c^2), data = df)
+
+  cat("\n====", site_name, "====\n")
+  print(AIC(m1, m2))
+  cat("\nLinear prediction 2026:", predict(m1, data.frame(year_c = target_year - mean(df$year))), "\n")
+  cat("Quad   prediction 2026:", predict(m2, data.frame(year_c = target_year - mean(df$year))), "\n\n")
+
+  # quick visuals
+  p1 <- ggplot(df, aes(year, bloom_doy)) +
+    geom_point() +
+    geom_smooth(method = "lm", se = FALSE) +
+    ggtitle(paste(site_name, "- bloom_doy vs year (linear fit)"))
+
+  df$resid_m1 <- resid(m1)
+  p2 <- ggplot(df, aes(year, resid_m1)) +
+    geom_point() + geom_hline(yintercept = 0) +
+    ggtitle(paste(site_name, "- residuals vs year (linear)"))
+
+  df$fitted_m1 <- fitted(m1)
+  p3 <- ggplot(df, aes(fitted_m1, resid_m1)) +
+    geom_point() + geom_hline(yintercept = 0) +
+    ggtitle(paste(site_name, "- residuals vs fitted (linear)"))
+
+  print(p1); print(p2); print(p3)
+
+  invisible(list(m1 = m1, m2 = m2))
+}
+
+dc_models <- check_trend(washingtondc, "Washington DC")
+kyoto_models <- check_trend(kyoto, "Kyoto")
+liestal_models <- check_trend(liestal, "Liestal")
+
+# Function to produce final prediction given chosen model type
+final_prediction <- function(df, model_type = "linear", target_year = 2026) {
+  
+  df$year_c <- df$year - mean(df$year)
+  
+  if (model_type == "linear") {
+    model <- lm(bloom_doy ~ year_c, data = df)
+  } else if (model_type == "quadratic") {
+    model <- lm(bloom_doy ~ year_c + I(year_c^2), data = df)
+  }
+  
+  pred <- predict(model,
+                  newdata = data.frame(year_c = target_year - mean(df$year)))
+  
+  return(as.numeric(pred))
+}
+
+baseline_results <- data.frame(
+  site = c("Washington DC", "Kyoto", "Liestal"),
+  model = c("Linear", "Quadratic", "Quadratic"),
+  predicted_bloom_doy_2026 = c(
+    final_prediction(washingtondc, "linear"),
+    final_prediction(kyoto, "quadratic"),
+    final_prediction(liestal, "quadratic")
+  )
+)
+
+baseline_results
+
+# creating function to construct an uncertainty interval for point estimates extracted from the regression model above:
+final_prediction_with_interval <- function(df, model_type = "linear", target_year = 2026) {
+  
+  df$year_c <- df$year - mean(df$year)
+  
+  if (model_type == "linear") {
+    model <- lm(bloom_doy ~ year_c, data = df)
+  } else {
+    model <- lm(bloom_doy ~ year_c + I(year_c^2), data = df)
+  }
+  
+  predict(model,
+          newdata = data.frame(year_c = target_year - mean(df$year)),
+          interval = "prediction")
+}
+
+# passing models as arguments through the above function
+final_prediction_with_interval(washingtondc, "linear")
+final_prediction_with_interval(kyoto, "quadratic")
+final_prediction_with_interval(liestal, "quadratic")
+```
+
+
+```{r noaa_setup, message=FALSE, warning=FALSE}
+library(httr2)
+library(jsonlite)
+library(tidyverse)
+library(lubridate)
+library(ranger)
+library(dplyr)
+
+NOAA_WEB_API_TOKEN <- "cJZiVrvVtFSjsYnOxqODEIlfCAVDdiTM"
+NOAA_API_BASE_URL  <- "https://www.ncei.noaa.gov/cdo-web/api/v2/data"
+
+# Station IDs 
+stations <- c(
+  "washingtondc" = "GHCND:USW00013743",
+  "vancouver"    = "GHCND:CA001108395",
+  "newyorkcity"  = "GHCND:USW00014732",
+  "liestal"      = "GHCND:SZ000001940",
+  "kyoto"        = "GHCND:JA000047759"
+)
+
+# nested JSON results 
+nested_to_tibble <- function(x) {
+  if (is.null(x) || length(x) == 0) return(tibble())
+  variable_names <- purrr::map(x, names) |>
+    unlist(use.names = FALSE) |>
+    unique()
+  names(variable_names) <- variable_names
+
+  purrr::map(variable_names, \(i) {
+    purrr::map(x, \(y) if (is.null(y[[i]])) NA_character_ else y[[i]]) |>
+      unlist(use.names = FALSE)
+  }) |>
+    tibble::as_tibble()
+}
+
+# pulling daily TMIN + TMAX with batching 
+get_daily_tmin_tmax <- function(station_id, start_date, end_date,
+                                api_key, base_url, window_size = 150) {
+
+  windows <- seq(as_date(start_date),
+                 as_date(end_date) + days(window_size + 1),
+                 by = sprintf("%d days", window_size))
+
+  batches <- purrr::map2(
+    windows[-length(windows)],
+    windows[-1] - days(1),
+    \(from, to) {
+
+      if (from > Sys.Date()) return(NULL)
+
+      tryCatch(
+        httr2::request(base_url) |>
+          httr2::req_headers(token = api_key) |>
+          httr2::req_url_query(
+            datasetid  = "GHCND",
+            stationid  = station_id,
+            datatypeid = c("TMIN", "TMAX"),
+            startdate  = from,
+            enddate    = min(as_date(to), Sys.Date()),
+            units      = "metric",
+            limit      = 1000,
+            .multi     = "explode"   
+          ) |>
+          httr2::req_retry(max_tries = 10) |>
+          httr2::req_perform() |>
+          httr2::resp_body_json(simplifyVector = FALSE),
+
+        httr2_http = \(cnd) {
+          rlang::warn(
+            sprintf("Failed for station %s in window %s--%s",
+                    station_id, from, to),
+            parent = cnd
+          )
+          NULL
+        }
+      )
+    }
+  )
+
+  batches <- purrr::compact(batches)
+
+  purrr::map(batches, \(x) nested_to_tibble(x$results)) |>
+    dplyr::bind_rows() |>
+    mutate(
+      date = as_date(date),
+      value = as.numeric(value)
+    )
+}
+
+# Building bloom table (cherry) from CSVs 
+if (!exists("cherry")) {
+  cherry <- readr::read_csv("washingtondc.csv", show_col_types = FALSE) |>
+    bind_rows(readr::read_csv("nyc.csv", show_col_types = FALSE)) |>
+    bind_rows(readr::read_csv("kyoto.csv", show_col_types = FALSE)) |>
+    bind_rows(readr::read_csv("liestal.csv", show_col_types = FALSE)) |>
+    bind_rows(readr::read_csv("vancouver.csv", show_col_types = FALSE))
+}
+
+stopifnot(all(c("location","year","bloom_doy") %in% names(cherry)))
+
+historic_temperatures_tminmax <- cherry |>
+  group_by(location) |>
+  summarise(
+    start_date = sprintf("%d-01-01", pmax(1970, min(year)) - 1),
+    .groups = "drop"
+  ) |>
+  left_join(
+    tibble(location = names(stations),
+           station_id = unname(stations)),
+    by = "location"
+  ) |>
+
+  group_by(location) |>
+  group_modify(\(x, gr) {
+    get_daily_tmin_tmax(
+      station_id = x$station_id[1],
+      start_date = x$start_date[1],
+      end_date   = Sys.Date(),
+      api_key    = NOAA_WEB_API_TOKEN,
+      base_url   = NOAA_API_BASE_URL
+    )
+  }) |>
+  ungroup()
+
+temp_wide_daily <- historic_temperatures_tminmax |>
+  select(location, date, datatype, value) |>
+  distinct() |>
+  pivot_wider(names_from = datatype, values_from = value) |>
+  mutate(
+    TAVG_calc = ifelse(!is.na(TMAX) & !is.na(TMIN), (TMAX + TMIN) / 2, NA_real_)
+  )
+
+# Creating yearly Jan–Mar features
+temp_features <- temp_wide_daily |>
+  mutate(year = year(date), month = month(date)) |>
+  filter(month %in% 1:3) |>
+  group_by(location, year) |>
+  summarise(
+    n_total_JFM   = n(),
+    n_TAVG_JFM    = sum(!is.na(TAVG_calc)),
+    mean_TAVG_JFM = ifelse(n_TAVG_JFM >= 75, mean(TAVG_calc, na.rm = TRUE), NA_real_),
+    mean_TMAX_JFM = ifelse(sum(!is.na(TMAX)) >= 75, mean(TMAX, na.rm = TRUE), NA_real_),
+    mean_TMIN_JFM = ifelse(sum(!is.na(TMIN)) >= 75, mean(TMIN, na.rm = TRUE), NA_real_),
+    sd_TAVG_JFM   = ifelse(n_TAVG_JFM >= 75, sd(TAVG_calc, na.rm = TRUE), NA_real_),
+    .groups = "drop"
+  )
+
+rf_df <- cherry |>
+  select(location, year, bloom_doy) |>
+  left_join(temp_features, by = c("location","year")) |>
+  filter(!is.na(bloom_doy)) |>
+  filter(!is.na(mean_TAVG_JFM))   
+
+rf_pool <- rf_df |>
+  mutate(location = as.factor(location)) |>
+  drop_na(mean_TAVG_JFM, mean_TMAX_JFM, mean_TMIN_JFM, sd_TAVG_JFM)
+
+cutoff_year <- 2015
+train <- rf_pool |> filter(year <= cutoff_year)
+test  <- rf_pool |> filter(year > cutoff_year)
+
+fit_pool <- ranger(
+  bloom_doy ~ mean_TAVG_JFM + mean_TMAX_JFM + mean_TMIN_JFM + sd_TAVG_JFM + location,
+  data = train,
+  num.trees = 500,
+  importance = "permutation",
+  num.threads = max(1, parallel::detectCores() - 1),
+  seed = 456
+)
+
+pred <- predict(fit_pool, data = test)$predictions
+MAE  <- mean(abs(test$bloom_doy - pred))
+RMSE <- sqrt(mean((test$bloom_doy - pred)^2))
+
+print(MAE)
+print(RMSE)
+print(sort(fit_pool$variable.importance, decreasing = TRUE))
+
+```
+
+
+```{r}
+library(tidyverse)
+library(lubridate)
+
+accu_2026 <- readr::read_csv("accuweather_forecast_2026.csv", show_col_types = FALSE)
+
+accu_2026 |> count(location) |> print(n = Inf)
+
+stopifnot(exists("fit_pool"), exists("rf_pool"))
+
+accu_2026_clean <- accu_2026 |>
+  mutate(
+    date = as.Date(date),
+    year = year(date),
+    month = month(date),
+    location = case_when(
+      location == "washington" ~ "washingtondc",
+      location == "newyork"    ~ "newyorkcity",
+      TRUE ~ location
+    )
+  )
+
+accu_features_2026 <- accu_2026_clean |>
+  filter(year == 2026, month %in% 1:3) |>
+  group_by(location, year) |>
+  summarise(
+    mean_TAVG_JFM = mean(temp, na.rm = TRUE),
+    mean_TMAX_JFM = mean(tmax, na.rm = TRUE),
+    mean_TMIN_JFM = mean(tmin, na.rm = TRUE),
+    sd_TAVG_JFM   = sd(temp, na.rm = TRUE),
+    n_days_JFM    = sum(!is.na(temp)),
+    .groups = "drop"
+  ) |>
+  mutate(location = factor(location, levels = levels(rf_pool$location)))
+
+accu_features_2026 |>
+  select(location, n_days_JFM) |>
+  arrange(location) |>
+  print(n = Inf)
+
+rf_pred_2026 <- predict(fit_pool, data = accu_features_2026)$predictions
+
+rf_final_predictions_2026 <- accu_features_2026 |>
+  transmute(
+    location,
+    year,
+    predicted_bloom_doy = round(rf_pred_2026),
+    predicted_date = as.Date(predicted_bloom_doy - 1, origin = "2026-01-01")
+  ) |>
+  arrange(location)
+
+rf_final_predictions_2026
+
+
+```
+
+```{r}
+# Comparing regression point estimate prediction to RF Model predictions:
+library(stringr)
+
+reg_2026 <- baseline_results %>%
+  transmute(
+    location = case_when(
+      str_detect(str_to_lower(site), "washington") ~ "washingtondc",
+      str_detect(str_to_lower(site), "new york")   ~ "newyorkcity",
+      str_detect(str_to_lower(site), "vancouver")  ~ "vancouver",
+      str_detect(str_to_lower(site), "kyoto")      ~ "kyoto",
+      str_detect(str_to_lower(site), "liestal")    ~ "liestal",
+      TRUE ~ NA_character_
+    ),
+    year = 2026,
+    reg_model = model,
+    reg_predicted_bloom_doy = predicted_bloom_doy_2026
+  ) %>%
+  filter(!is.na(location))
+
+rf_2026 <- rf_final_predictions_2026 %>%
+  transmute(
+    location,
+    year,
+    rf_predicted_bloom_doy = predicted_bloom_doy,
+    rf_predicted_date = predicted_date
+  )
+
+comparison_2026 <- reg_2026 %>%
+  inner_join(rf_2026, by = c("location","year")) %>%
+  mutate(
+    reg_predicted_date = as.Date(round(reg_predicted_bloom_doy) - 1,
+                                 origin = "2026-01-01"),
+    diff_days_rf_minus_reg = rf_predicted_bloom_doy - reg_predicted_bloom_doy
+  ) %>%
+  arrange(location)
+
+comparison_2026
+
+```
